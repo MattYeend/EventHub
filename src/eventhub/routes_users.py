@@ -6,9 +6,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Response, status
 
-from . import accounts
+from . import accounts, breach
 from .accounts import Role, User, UserNotFoundError
-from .deps import ConnDep, require_roles
+from .deps import ConfigDep, ConnDep, require_roles
 from .schemas import PasswordReset, UserCreate, UserOut, UserUpdate
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -18,11 +18,18 @@ UserId = Annotated[int, Path(ge=1)]
 
 
 @router.post("", response_model=UserOut, status_code=status.HTTP_201_CREATED)
-def create_user(body: UserCreate, conn: ConnDep, admin: AdminUser) -> UserOut:
+def create_user(
+    body: UserCreate,
+    conn: ConnDep,
+    admin: AdminUser,
+    config: ConfigDep,
+) -> UserOut:
+    password = body.password.get_secret_value()
+    breach.ensure_not_breached(password, enabled=config.breach_check)
     user = accounts.create_user(
         conn,
         body.username,
-        body.password.get_secret_value(),
+        password,
         body.role,
         actor_id=admin.id,
     )
@@ -57,12 +64,18 @@ def update_user(user_id: UserId, body: UserUpdate, conn: ConnDep, admin: AdminUs
 
 @router.post("/{user_id}/reset-password", status_code=status.HTTP_204_NO_CONTENT)
 def reset_password(
-    user_id: UserId, body: PasswordReset, conn: ConnDep, admin: AdminUser
+    user_id: UserId,
+    body: PasswordReset,
+    conn: ConnDep,
+    admin: AdminUser,
+    config: ConfigDep,
 ) -> Response:
+    new_password = body.new_password.get_secret_value()
+    breach.ensure_not_breached(new_password, enabled=config.breach_check)
     accounts.set_password(
         conn,
         user_id,
-        body.new_password.get_secret_value(),
+        new_password,
         must_change=True,
         actor_id=admin.id,
         action="user.password_reset",
