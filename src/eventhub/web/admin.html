@@ -1,114 +1,114 @@
 <!doctype html>
 <html lang="en-GB">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>EventHub administration</title>
-  <link rel="stylesheet" href="/admin/app.css">
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="referrer" content="no-referrer">
+	<title>EventHub administration</title>
+	<link rel="stylesheet" href="/admin/app.css">
 </head>
 <body>
-  <main>
-    <h1>EventHub administration</h1>
-    <p id="status" role="status" aria-live="polite"></p>
+  	<main>
+    	<h1>EventHub administration</h1>
+	    <p id="status" role="status" aria-live="polite"></p>
 
-    <section id="login-panel" aria-labelledby="login-heading">
-      <h2 id="login-heading">Sign in</h2>
-      <form id="login-form" autocomplete="off">
-        <label>Username
-          <input id="login-username" required maxlength="64" autocomplete="username">
-        </label>
-        <label>Password
-          <input id="login-password" type="password" required maxlength="128"
-                 autocomplete="current-password">
-        </label>
-        <label>One-time code (if multi-factor is enabled)
-          <input id="login-otp" inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8"
-                 autocomplete="one-time-code">
-        </label>
-        <button type="submit">Sign in</button>
-      </form>
-    </section>
+    	<section id="login-panel" aria-labelledby="login-heading">
+      		<h2 id="login-heading">Sign in</h2>
+      		<form id="login-form" autocomplete="off">
+        		<label>Username
+		          	<input id="login-username" required maxlength="64" autocomplete="username">
+        		</label>
+        		<label>Password
+          			<input id="login-password" type="password" required maxlength="128"
+                 		autocomplete="current-password">
+        		</label>
+        		<label>One-time code (if multi-factor is enabled)
+          			<input id="login-otp" inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8"
+                 		autocomplete="one-time-code">
+        		</label>
+        		<button type="submit">Sign in</button>
+      		</form>
+    	</section>
 
-    <div id="admin-panel" hidden>
-      <p>Signed in as <strong id="who"></strong>
-        <button id="logout" type="button">Sign out</button></p>
+	    <div id="admin-panel" hidden>
+    	  	<p>Signed in as <strong id="who"></strong>
+        	<button id="logout" type="button">Sign out</button></p>
 
-      <section aria-labelledby="account-heading">
-        <h2 id="account-heading">Your account</h2>
-        <form id="password-form">
-          <label>Current password
-            <input id="pw-current" type="password" required maxlength="128"
-                   autocomplete="current-password">
-          </label>
-          <label>New password (14 to 128 characters)
-            <input id="pw-new" type="password" required minlength="14" maxlength="128"
-                   autocomplete="new-password">
-          </label>
-          <button type="submit">Change password</button>
-        </form>
+      		<section aria-labelledby="account-heading">
+        		<h2 id="account-heading">Your account</h2>
+        		<form id="password-form">
+          			<label>Current password
+        				<input id="pw-current" type="password" required maxlength="128"
+               				autocomplete="current-password">
+      				</label>
+          			<label>New password (14 to 128 characters)
+            			<input id="pw-new" type="password" required minlength="14" maxlength="128"
+               				autocomplete="new-password">
+        			</label>
+      				<button type="submit">Change password</button>
+    			</form>
 
-        <h3>Multi-factor authentication</h3>
-        <button id="mfa-enrol" type="button">Start enrolment</button>
-        <p>Secret: <code id="mfa-secret"></code></p>
-        <p>Authenticator link: <code id="mfa-uri"></code></p>
-        <form id="mfa-form">
-          <label>Code from your authenticator
-            <input id="mfa-code" required inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8"
-                   autocomplete="one-time-code">
-          </label>
-          <button type="submit">Confirm</button>
-        </form>
-      </section>
+        		<h3>Multi-factor authentication</h3>
+        		<button id="mfa-enrol" type="button">Start enrolment</button>
+        		<p>Secret: <code id="mfa-secret"></code></p>
+    			<p>Authenticator link: <code id="mfa-uri"></code></p>
+    			<form id="mfa-form">
+          			<label>Code from your authenticator
+            			<input id="mfa-code" required inputmode="numeric" pattern="[0-9]{6,8}" maxlength="8"
+               				autocomplete="one-time-code">
+        			</label>
+      				<button type="submit">Confirm</button>
+    			</form>
+      		</section>
 
-      <section aria-labelledby="create-heading">
-        <h2 id="create-heading">Create user</h2>
-        <form id="create-form">
-          <label>Username
-            <input id="create-username" required minlength="3" maxlength="64" autocomplete="off">
-          </label>
-          <label>Temporary password (14 to 128 characters)
-            <input id="create-password" type="password" required minlength="14" maxlength="128"
-                   autocomplete="new-password">
-          </label>
-          <label>Role
-            <select id="create-role">
-              <option value="reporter">reporter</option>
-              <option value="ingest">ingest</option>
-              <option value="admin">admin</option>
-            </select>
-          </label>
-          <button type="submit">Create</button>
-        </form>
-      </section>
+			<section aria-labelledby="create-heading">
+				<h2 id="create-heading">Create user</h2>
+				<form id="create-form">
+					<label>Username
+						<input id="create-username" required minlength="3" maxlength="64" autocomplete="off">
+					</label>
+					<label>Temporary password (14 to 128 characters)
+						<input id="create-password" type="password" required minlength="14" maxlength="128"
+							autocomplete="new-password">
+					</label>
+					<label>Role
+						<select id="create-role">
+							<option value="reporter">reporter</option>
+							<option value="ingest">ingest</option>
+							<option value="admin">admin</option>
+						</select>
+					</label>
+					<button type="submit">Create</button>
+				</form>
+			</section>
 
-      <section aria-labelledby="users-heading">
-        <h2 id="users-heading">Users</h2>
-        <div class="scroll">
-          <table>
-            <thead>
-              <tr><th>ID</th><th>Username</th><th>Role</th><th>Active</th><th></th></tr>
-            </thead>
-            <tbody id="users"></tbody>
-          </table>
-        </div>
-      </section>
+			<section aria-labelledby="users-heading">
+				<h2 id="users-heading">Users</h2>
+				<div class="scroll">
+					<table>
+						<thead>
+							<tr><th>ID</th><th>Username</th><th>Role</th><th>Active</th><th></th></tr>
+						</thead>
+						<tbody id="users"></tbody>
+					</table>
+				</div>
+			</section>
 
-      <section aria-labelledby="reset-heading">
-        <h2 id="reset-heading">Reset a password</h2>
-        <form id="reset-form">
-          <label>User ID
-            <input id="reset-id" required inputmode="numeric" pattern="[0-9]+" maxlength="12">
-          </label>
-          <label>Temporary password
-            <input id="reset-password" type="password" required minlength="14" maxlength="128"
-                   autocomplete="new-password">
-          </label>
-          <button type="submit">Reset</button>
-        </form>
-      </section>
-    </div>
-  </main>
-  <script src="/admin/app.js" defer></script>
+      		<section aria-labelledby="reset-heading">
+		        <h2 id="reset-heading">Reset a password</h2>
+        		<form id="reset-form">
+          			<label>User ID
+        				<input id="reset-id" required inputmode="numeric" pattern="[0-9]+" maxlength="12">
+      				</label>
+          			<label>Temporary password
+						<input id="reset-password" type="password" required minlength="14" maxlength="128"
+							autocomplete="new-password">
+					</label>
+					<button type="submit">Reset</button>
+				</form>
+			</section>
+		</div>
+	</main>
+	<script src="/admin/app.js" defer></script>
 </body>
 </html>
