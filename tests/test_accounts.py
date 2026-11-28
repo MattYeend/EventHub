@@ -1,6 +1,8 @@
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
+import pyotp
 import pytest
+from cryptography.fernet import Fernet
 
 from eventhub import accounts
 from eventhub.accounts import (
@@ -11,6 +13,7 @@ from eventhub.accounts import (
     authenticate,
     normalise_username,
 )
+from eventhub import mfa
 from eventhub.security import hash_password
 
 NOW = datetime(2026, 11, 26, 12, 0, 0)
@@ -130,3 +133,60 @@ def test_unknown_user_gets_the_same_generic_error():
     with pytest.raises(AuthenticationError):
         authenticate(conn, "nobody", PASSWORD, now=NOW)
     assert conn.commits == 1
+
+
+MFA_KEY = Fernet.generate_key().decode()
+
+
+def mfa_row(last_step=0, **overrides):
+    secret = pyotp.random_base32()
+    row = make_row(
+        role="admin",
+        mfa_enabled=1,
+        mfa_secret=mfa.encrypt_secret(secret, MFA_KEY),
+        mfa_last_step=last_step,
+        **overrides,
+    )
+    code = pyotp.TOTP(secret).at(int(NOW.replace(tzinfo=UTC).timestamp()))
+    return row, code
+
+
+def test_mfa_user_without_a_code_is_rejected_and_counted():
+    row, _ = mfa_row()
+    conn = ScriptedConn(row)
+    with pytest.raises(AuthenticationError):
+        authenticate(conn, "alice", PASSWORD, now=NOW, mfa_key=MFA_KEY)
+    assert counter_updates(conn)[0][1] == (1, None, 7)
+
+
+def test_mfa_user_with_a_valid_code_signs_in_and_records_the_step():
+    row, code = mfa_row()
+    conn = ScriptedConn(row)
+    user = authenticate(conn, "alice", PASSWORD, now=NOW, otp=code, mfa_key=MFA_KEY)
+    assert user.role is Role.ADMIN
+    assert any(sql.startswith("UPDATE user_mfa SET last_used_step") for sql, _ in conn.cur.executed)
+
+
+def test_mfa_code_cannot_be_replayed():
+    first, code = mfa_row()
+    step = int(NOW.replace(tzinfo=UTC).timestamp()) // mfa.STEP_SECONDS
+    row, _ = mfa_row(last_step=step)
+    row["mfa_secret"] = first["mfa_secret"]
+    conn = ScriptedConn(row)
+    with pytest.raises(AuthenticationError):
+        authenticate(conn, "alice", PASSWORD, now=NOW, otp=code, mfa_key=MFA_KEY)
+
+
+def test_wrong_password_never_reaches_the_mfa_check():
+    row, code = mfa_row()
+    conn = ScriptedConn(row)
+    with pytest.raises(AuthenticationError):
+        authenticate(conn, "alice", "wrong-password-value", now=NOW, otp=code, mfa_key=MFA_KEY)
+    assert counter_updates(conn)[0][1] == (1, None, 7)
+
+
+def test_reauthentication_skips_the_code():
+    row, _ = mfa_row()
+    conn = ScriptedConn(row)
+    user = authenticate(conn, "alice", PASSWORD, now=NOW, mfa_key=MFA_KEY, require_mfa=False)
+    assert user.username == "alice"
