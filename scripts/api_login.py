@@ -37,7 +37,9 @@ def main() -> int:
     if otp:
         payload["otp"] = otp
 
-    request = urllib.request.Request(
+    # S310 is a false positive here: the scheme was restricted to http and https above,
+    # so file: and custom schemes cannot reach the request.
+    request = urllib.request.Request(  # noqa: S310
         f"{base}/auth/login",
         data=json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
