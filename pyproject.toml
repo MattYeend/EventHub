@@ -9,8 +9,10 @@ description = "Multi-user security event ingestion service"
 requires-python = ">=3.12"
 dependencies = [
     "argon2-cffi>=23.1",
+    "cryptography>=43.0",
     "fastapi>=0.121",
     "mysql-connector-python>=9.0",
+    "pyotp>=2.9",
     "python-dotenv>=1.0",
     "uvicorn[standard]>=0.32",
 ]
@@ -31,7 +33,7 @@ eventhub = "eventhub.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-eventhub = ["migrations/*.sql"]
+eventhub = ["migrations/*.sql", "web/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
