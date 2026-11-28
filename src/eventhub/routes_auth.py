@@ -1,4 +1,4 @@
-"""Authentication endpoints."""
+"""Authentication and multi-factor endpoints."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
 
-from . import accounts, audit
+from . import accounts, audit, breach, mfa
 from .deps import (
     BearerDep,
     ConfigDep,
@@ -15,7 +15,14 @@ from .deps import (
     client_ip,
     unauthorised,
 )
-from .schemas import ChangePasswordRequest, LoginRequest, TokenOut, UserOut
+from .schemas import (
+    ChangePasswordRequest,
+    LoginRequest,
+    MfaConfirm,
+    MfaEnrolOut,
+    TokenOut,
+    UserOut,
+)
 from .security import utcnow
 
 router = APIRouter(tags=["auth"])
@@ -31,6 +38,8 @@ def login(body: LoginRequest, request: Request, conn: ConnDep, config: ConfigDep
             body.password.get_secret_value(),
             now=now,
             client_ip=client_ip(request),
+            otp=body.otp,
+            mfa_key=config.mfa_encryption_key,
         )
     except accounts.AuthenticationError:
         raise HTTPException(
@@ -58,18 +67,45 @@ def logout(user: CurrentUser, credentials: BearerDep, conn: ConnDep) -> Response
 
 @router.post("/auth/change-password", status_code=status.HTTP_204_NO_CONTENT)
 def change_password(
-    body: ChangePasswordRequest, request: Request, user: CurrentUser, conn: ConnDep
+    body: ChangePasswordRequest,
+    request: Request,
+    user: CurrentUser,
+    conn: ConnDep,
+    config: ConfigDep,
 ) -> Response:
+    new_password = body.new_password.get_secret_value()
+    breach.ensure_not_breached(new_password, enabled=config.breach_check)
     try:
         accounts.change_own_password(
             conn,
             user,
             body.current_password.get_secret_value(),
-            body.new_password.get_secret_value(),
+            new_password,
             client_ip=client_ip(request),
         )
     except accounts.AuthenticationError:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Current password is incorrect") from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/auth/mfa/enrol", response_model=MfaEnrolOut)
+def mfa_enrol(user: CurrentUser, conn: ConnDep, config: ConfigDep) -> MfaEnrolOut:
+    """Start enrolment. The secret is shown once and is not active until it is confirmed."""
+    try:
+        secret, uri = mfa.begin_enrolment(conn, user.id, user.username, config.mfa_encryption_key)
+    except mfa.MfaAlreadyEnabledError:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Multi-factor authentication is already enabled"
+        ) from None
+    return MfaEnrolOut(secret=secret, otpauth_uri=uri)
+
+
+@router.post("/auth/mfa/confirm", status_code=status.HTTP_204_NO_CONTENT)
+def mfa_confirm(body: MfaConfirm, user: CurrentUser, conn: ConnDep, config: ConfigDep) -> Response:
+    if not mfa.confirm_enrolment(conn, user.id, body.code, config.mfa_encryption_key, utcnow()):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, "Invalid code, or no enrolment is in progress"
+        )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
