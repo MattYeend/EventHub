@@ -6,13 +6,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from .accounts import Role, User
 from .deps import ConnDep, require_roles
 from .ingest import MAX_MESSAGE_LENGTH, MAX_SEVERITY, SOURCE_REGEX, Event, ingest
-from .reporting import MAX_LIST_LIMIT, list_events
+from .reporting import MAX_LIST_LIMIT, decode_cursor, encode_cursor, list_events
 from .security import utcnow
 
 router = APIRouter(prefix="/events", tags=["events"])
@@ -68,21 +68,29 @@ def ingest_events(body: EventBatch, conn: ConnDep, user: Ingester) -> IngestResu
 
 @router.get("", response_model=list[EventOut])
 def query_events(
+    response: Response,
     conn: ConnDep,
     user: Reporter,
     since: AwareDatetime | None = None,
     until: AwareDatetime | None = None,
     source: Annotated[str | None, Query(pattern=SOURCE_REGEX)] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_LIST_LIMIT)] = 50,
-    offset: Annotated[int, Query(ge=0, le=100_000)] = 0,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
 ) -> list[EventOut]:
-    """Defaults to the last 24 hours. The window may not exceed 31 days."""
+    """Newest first. Defaults to the last 24 hours; the window may not exceed 31 days.
+
+    When more rows may follow, the X-Next-Cursor response header carries the cursor for the
+    next page. Pass it back unchanged as ?cursor=...
+    """
     until_utc = _naive_utc(until) if until else utcnow()
     since_utc = _naive_utc(since) if since else until_utc - timedelta(hours=24)
     try:
+        after = decode_cursor(cursor) if cursor else None
         stored = list_events(
-            conn, since=since_utc, until=until_utc, source=source, limit=limit, offset=offset
+            conn, since=since_utc, until=until_utc, source=source, limit=limit, after=after
         )
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if len(stored) == limit:
+        response.headers["X-Next-Cursor"] = encode_cursor(stored[-1])
     return [EventOut.model_validate(e, from_attributes=True) for e in stored]
