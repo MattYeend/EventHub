@@ -26,7 +26,10 @@ x-hardening: &hardening
 
 services:
   db:
-    image: mysql:8.4
+    build:
+      context: .
+      dockerfile: docker/db.Dockerfile
+    image: eventhub-db:local
     restart: unless-stopped
     environment:
       MYSQL_RANDOM_ROOT_PASSWORD: "yes"
@@ -41,7 +44,6 @@ services:
       - "127.0.0.1:${DB_PORT:-3306}:3306"
     volumes:
       - eventhub_db:/var/lib/mysql
-      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
     command:
       - --character-set-server=utf8mb4
       - --collation-server=utf8mb4_0900_ai_ci
