@@ -4,7 +4,7 @@ import pyotp
 import pytest
 from cryptography.fernet import Fernet
 
-from eventhub import accounts
+from eventhub import accounts, mfa
 from eventhub.accounts import (
     LOCKOUT,
     AuthenticationError,
@@ -13,7 +13,6 @@ from eventhub.accounts import (
     authenticate,
     normalise_username,
 )
-from eventhub import mfa
 from eventhub.security import hash_password
 
 NOW = datetime(2026, 11, 26, 12, 0, 0)
