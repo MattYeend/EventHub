@@ -60,13 +60,13 @@ class DbConfig:
     password: str = field(repr=False)  # never printed in repr, logs or tracebacks
 
     @classmethod
-    def from_env(
-        cls,
-        environment: str,
-        *,
-        user_key: str = "DB_USER",
-        password_key: str = "DB_PASSWORD",
-    ) -> DbConfig:
+    def from_env(cls, environment: str, *, prefix: str = "DB") -> DbConfig:
+        """Build a config from environment variables.
+
+        The prefix selects the credential pair: "DB" reads DB_USER and DB_PASSWORD,
+        "DB_ADMIN" reads DB_ADMIN_USER and DB_ADMIN_PASSWORD. Host, port, name,
+        pool size and TLS settings are shared by both accounts.
+        """
         # TLS is always used. Certificate verification may only be relaxed in development,
         # where the local database presents a self-signed certificate.
         ssl_verify = os.environ.get("DB_SSL_VERIFY", "true").strip().lower() not in {
@@ -79,8 +79,8 @@ class DbConfig:
         return cls(
             host=_require("DB_HOST"),
             port=_int("DB_PORT", 3306, 1, 65535),
-            user=_require(user_key),
-            password=_require(password_key),
+            user=_require(f"{prefix}_USER"),
+            password=_require(f"{prefix}_PASSWORD"),
             database=_require("DB_NAME"),
             ssl_ca=_require("DB_SSL_CA") if ssl_verify else None,
             ssl_verify=ssl_verify,
@@ -126,9 +126,7 @@ class AppConfig:
         db = DbConfig.from_env(environment)
         admin_db = None
         if os.environ.get("DB_ADMIN_USER", "").strip():
-            admin_db = DbConfig.from_env(
-                environment, user_key="DB_ADMIN_USER", password_key="DB_ADMIN_PASSWORD"
-            )
+            admin_db = DbConfig.from_env(environment, prefix="DB_ADMIN")
             if admin_db.user == db.user:
                 raise ConfigError("DB_ADMIN_USER must differ from DB_USER")
 
