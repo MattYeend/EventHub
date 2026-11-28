@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from cryptography.fernet import Fernet
+
 ENVIRONMENTS = frozenset({"development", "production"})
 MIN_RETENTION_MONTHS = 3  # guards against an accidental typo wiping recent data
 MAX_RETENTION_MONTHS = 120
@@ -25,8 +27,9 @@ def _int(key: str, default: int, minimum: int, maximum: int) -> int:
     raw = os.environ.get(key, "").strip() or str(default)
     try:
         value = int(raw)
-    except ValueError as exc:
-        raise ConfigError(f"{key} must be an integer") from exc
+    except ValueError:
+        # "from None" drops the ValueError, whose text would echo the raw value
+        raise ConfigError(f"{key} must be an integer") from None
     if not minimum <= value <= maximum:
         raise ConfigError(f"{key} must be between {minimum} and {maximum}")
     return value
@@ -34,6 +37,15 @@ def _int(key: str, default: int, minimum: int, maximum: int) -> int:
 
 def _flag(key: str) -> bool:
     return os.environ.get(key, "").strip().lower() in {"1", "true", "yes"}
+
+
+def _fernet_key(key: str) -> str:
+    value = _require(key)
+    try:
+        Fernet(value)
+    except ValueError:
+        raise ConfigError(f"{key} must be a valid Fernet key") from None
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +60,13 @@ class DbConfig:
     password: str = field(repr=False)  # never printed in repr, logs or tracebacks
 
     @classmethod
-    def from_env(cls, environment: str) -> DbConfig:
+    def from_env(
+        cls,
+        environment: str,
+        *,
+        user_key: str = "DB_USER",
+        password_key: str = "DB_PASSWORD",
+    ) -> DbConfig:
         # TLS is always used. Certificate verification may only be relaxed in development,
         # where the local database presents a self-signed certificate.
         ssl_verify = os.environ.get("DB_SSL_VERIFY", "true").strip().lower() not in {
@@ -61,8 +79,8 @@ class DbConfig:
         return cls(
             host=_require("DB_HOST"),
             port=_int("DB_PORT", 3306, 1, 65535),
-            user=_require("DB_USER"),
-            password=_require("DB_PASSWORD"),
+            user=_require(user_key),
+            password=_require(password_key),
             database=_require("DB_NAME"),
             ssl_ca=_require("DB_SSL_CA") if ssl_verify else None,
             ssl_verify=ssl_verify,
@@ -77,6 +95,10 @@ class AppConfig:
     enable_docs: bool
     db: DbConfig
     retention_months: int = 12
+    session_idle_minutes: int = 30
+    breach_check: bool = True
+    admin_db: DbConfig | None = None  # migration account, used by maintenance commands only
+    mfa_encryption_key: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> AppConfig:
@@ -87,12 +109,39 @@ class AppConfig:
         enable_docs = _flag("ENABLE_DOCS")
         if enable_docs and environment != "development":
             raise ConfigError("ENABLE_DOCS is only permitted when APP_ENV=development")
+
+        breach_check = os.environ.get("BREACH_CHECK", "true").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        if not breach_check and environment != "development":
+            raise ConfigError("BREACH_CHECK=false is only permitted when APP_ENV=development")
+
+        ttl = _int("SESSION_TTL_MINUTES", 60, 5, 480)
+        idle = _int("SESSION_IDLE_MINUTES", 30, 5, 480)
+        if idle > ttl:
+            raise ConfigError("SESSION_IDLE_MINUTES must not exceed SESSION_TTL_MINUTES")
+
+        db = DbConfig.from_env(environment)
+        admin_db = None
+        if os.environ.get("DB_ADMIN_USER", "").strip():
+            admin_db = DbConfig.from_env(
+                environment, user_key="DB_ADMIN_USER", password_key="DB_ADMIN_PASSWORD"
+            )
+            if admin_db.user == db.user:
+                raise ConfigError("DB_ADMIN_USER must differ from DB_USER")
+
         return cls(
             environment=environment,
-            session_ttl_minutes=_int("SESSION_TTL_MINUTES", 60, 5, 480),
+            session_ttl_minutes=ttl,
             enable_docs=enable_docs,
-            db=DbConfig.from_env(environment),
+            db=db,
             retention_months=_int(
                 "EVENT_RETENTION_MONTHS", 12, MIN_RETENTION_MONTHS, MAX_RETENTION_MONTHS
             ),
+            session_idle_minutes=idle,
+            breach_check=breach_check,
+            admin_db=admin_db,
+            mfa_encryption_key=_fernet_key("MFA_ENCRYPTION_KEY"),
         )

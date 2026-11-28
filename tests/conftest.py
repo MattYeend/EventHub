@@ -13,6 +13,7 @@ def app_config() -> AppConfig:
         environment="development",
         session_ttl_minutes=60,
         enable_docs=False,
+        breach_check=False,  # tests must never reach the network
         db=DbConfig(
             host="localhost",
             port=3306,
