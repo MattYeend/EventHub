@@ -3,6 +3,9 @@ __pycache__/
 *.pyc
 *.egg-info/
 .env
+.env.*
+!.env.example
+backups/
 .pytest_cache/
 .ruff_cache/
 certs/
