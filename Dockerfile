@@ -1,5 +1,5 @@
 # Build stage: install the package and its dependencies into an isolated prefix.
-FROM python:3.13.2-slim-bookworm AS build
+FROM python:3.13.2-slim-bookworm@sha256:<digest> AS build
 WORKDIR /build
 COPY pyproject.toml ./
 COPY src ./src
