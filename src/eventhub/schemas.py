@@ -16,6 +16,7 @@ class _Strict(BaseModel):
 class LoginRequest(_Strict):
     username: str = Field(min_length=1, max_length=64)
     password: SecretStr = Field(min_length=1, max_length=128)
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{6,8}$")
 
 
 class TokenOut(BaseModel):
@@ -59,3 +60,12 @@ class UserOut(BaseModel):
     role: Role
     is_active: bool
     must_change_password: bool
+
+
+class MfaEnrolOut(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+class MfaConfirm(_Strict):
+    code: str = Field(pattern=r"^[0-9]{6,8}$")
