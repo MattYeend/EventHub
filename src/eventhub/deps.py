@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Request, status
@@ -44,11 +45,12 @@ def unauthorised() -> HTTPException:
     )
 
 
-def current_user(credentials: BearerDep, conn: ConnDep) -> User:
-    """Resolve the bearer token to an active user. Allowed even if a password change is due."""
+def current_user(credentials: BearerDep, conn: ConnDep, config: ConfigDep) -> User:
+    """Resolve the bearer token to an active user. Allowed even if setup steps are pending."""
     if credentials is None:
         raise unauthorised()
-    user = accounts.resolve_session(conn, credentials.credentials, utcnow())
+    idle = timedelta(minutes=config.session_idle_minutes)
+    user = accounts.resolve_session(conn, credentials.credentials, utcnow(), idle)
     if user is None:
         raise unauthorised()
     return user
@@ -58,9 +60,12 @@ CurrentUser = Annotated[User, Depends(current_user)]
 
 
 def active_user(user: CurrentUser) -> User:
-    """Block everything except password change and logout until the password is replaced."""
+    """Block everything except account set-up until the password is replaced and, for
+    administrators, multi-factor authentication is enrolled."""
     if user.must_change_password:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Password change required")
+    if user.role is Role.ADMIN and not user.mfa_enabled:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Multi-factor setup required")
     return user
 
 
