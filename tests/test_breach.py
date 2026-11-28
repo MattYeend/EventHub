@@ -83,3 +83,16 @@ def test_api_rejects_a_breached_password_without_echoing_it(client, app_config, 
     response = client.post("/users", json=NEW_USER, headers=AUTH)
     assert response.status_code == 422
     assert PASSWORD not in response.text
+
+
+@pytest.fixture
+def breach_enabled(client, app_config, monkeypatch):
+    monkeypatch.setattr(accounts, "resolve_session", lambda *a, **k: make_user(Role.ADMIN))
+    monkeypatch.setattr(client.app.state, "config", replace(app_config, breach_check=True))
+    monkeypatch.setattr(breach, "_fetch_range", fake_range(PASSWORD, 9))
+
+
+def test_api_rejects_a_breached_password_on_admin_reset(client, breach_enabled):
+    response = client.post("/users/2/reset-password", json={"new_password": PASSWORD}, headers=AUTH)
+    assert response.status_code == 422
+    assert PASSWORD not in response.text
