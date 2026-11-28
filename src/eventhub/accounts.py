@@ -11,7 +11,7 @@ from typing import Any, NoReturn
 
 from mysql.connector import errorcode, errors
 
-from . import audit
+from . import audit, mfa
 from .db import Connection, dict_cursor
 from .security import (
     DUMMY_HASH,
@@ -64,6 +64,7 @@ class User:
     role: Role
     is_active: bool
     must_change_password: bool
+    mfa_enabled: bool = True  # only resolve_session and authenticate know the real value
 
 
 def _row_to_user(row: Mapping[str, Any]) -> User:
@@ -73,6 +74,7 @@ def _row_to_user(row: Mapping[str, Any]) -> User:
         role=Role(row["role"]),
         is_active=bool(row["is_active"]),
         must_change_password=bool(row["must_change_password"]),
+        mfa_enabled=bool(row.get("mfa_enabled", True)),
     )
 
 
@@ -238,6 +240,7 @@ def change_own_password(
         now=utcnow(),
         client_ip=client_ip,
         success_action="auth.reauthenticate",
+        require_mfa=False,  # the caller already holds a session that passed MFA
     )
     set_password(
         conn,
@@ -247,6 +250,24 @@ def change_own_password(
         actor_id=user.id,
         action="user.password_change",
     )
+
+
+def find_user_id(conn: Connection, username: str) -> int | None:
+    """Look a user up by (normalised) username. Used by the recovery commands."""
+    with dict_cursor(conn) as cur:
+        cur.execute("SELECT id FROM users WHERE username = %s", (normalise_username(username),))
+        row = cur.fetchone()
+    return None if row is None else int(row["id"])
+
+
+def reset_mfa(conn: Connection, user_id: int, *, actor_id: int | None = None) -> bool:
+    """Remove a user's MFA enrolment (lost device) and revoke every session."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM user_mfa WHERE user_id = %s", (int(user_id),))
+        removed = cur.rowcount > 0
+    revoke_all_sessions(conn, int(user_id), utcnow())
+    audit.record(conn, "mfa.reset", actor_id=actor_id, target=f"user:{int(user_id)}")
+    return removed
 
 
 # ---------------------------------------------------------------- authentication
@@ -267,12 +288,19 @@ def authenticate(
     now: datetime,
     client_ip: str | None = None,
     success_action: str = "auth.login",
+    otp: str | None = None,
+    mfa_key: str | None = None,
+    require_mfa: bool = True,
 ) -> User:
     name = username.strip().lower()
     with dict_cursor(conn) as cur:
         cur.execute(
-            "SELECT id, username, password_hash, role, is_active, must_change_password, "
-            "failed_logins, locked_until FROM users WHERE username = %s FOR UPDATE",
+            "SELECT u.id, u.username, u.password_hash, u.role, u.is_active, "
+            "u.must_change_password, u.failed_logins, u.locked_until, "
+            "m.secret_encrypted AS mfa_secret, COALESCE(m.enabled, 0) AS mfa_enabled, "
+            "COALESCE(m.last_used_step, 0) AS mfa_last_step "
+            "FROM users AS u LEFT JOIN user_mfa AS m ON m.user_id = u.id "
+            "WHERE u.username = %s FOR UPDATE",
             (name,),
         )
         row = cur.fetchone()
@@ -282,6 +310,18 @@ def authenticate(
 
         user_id = int(row["id"])
         valid = verify_password(str(row["password_hash"]), password)
+        mfa_step: int | None = None
+        if valid and require_mfa and row.get("mfa_enabled"):
+            # A wrong or missing code is treated exactly like a wrong password, so it counts
+            # towards the lockout and produces the same generic error.
+            mfa_step = mfa.verify_code(
+                row.get("mfa_secret"),
+                otp,
+                int(row.get("mfa_last_step") or 0),
+                mfa_key,
+                now,
+            )
+            valid = mfa_step is not None
         if row["locked_until"] is not None and row["locked_until"] > now:
             _fail(conn, "account locked", client_ip, user_id)
         if not row["is_active"]:
@@ -293,11 +333,16 @@ def authenticate(
                 "UPDATE users SET failed_logins = %s, locked_until = %s WHERE id = %s",
                 (0 if lock_until else failures, lock_until, user_id),
             )
-            _fail(conn, "account locked now" if lock_until else "bad password", client_ip, user_id)
+            reason = "account locked now" if lock_until else "bad password or code"
+            _fail(conn, reason, client_ip, user_id)
 
         cur.execute(
             "UPDATE users SET failed_logins = 0, locked_until = NULL WHERE id = %s", (user_id,)
         )
+        if mfa_step is not None:
+            cur.execute(
+                "UPDATE user_mfa SET last_used_step = %s WHERE user_id = %s", (mfa_step, user_id)
+            )
         if needs_rehash(str(row["password_hash"])):
             cur.execute(
                 "UPDATE users SET password_hash = %s WHERE id = %s",
@@ -310,6 +355,11 @@ def authenticate(
 # ---------------------------------------------------------------- sessions
 
 
+TOUCH_INTERVAL = timedelta(seconds=60)  # refresh last_seen_at at most once a minute
+PURGE_BATCH = 1000
+_NO_IDLE_LIMIT = datetime(1970, 1, 1)
+
+
 def create_session(
     conn: Connection, user_id: int, ttl: timedelta, now: datetime
 ) -> tuple[str, datetime]:
@@ -318,24 +368,62 @@ def create_session(
     expires_at = now + ttl
     with conn.cursor() as cur:
         cur.execute(
-            "INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (%s, %s, %s)",
-            (int(user_id), hash_token(token), expires_at),
+            "INSERT INTO sessions (user_id, token_hash, expires_at, last_seen_at) "
+            "VALUES (%s, %s, %s, %s)",
+            (int(user_id), hash_token(token), expires_at, now),
         )
     return token, expires_at
 
 
-def resolve_session(conn: Connection, token: str, now: datetime) -> User | None:
-    """Return the active user for a live session token, otherwise None."""
+def resolve_session(
+    conn: Connection, token: str, now: datetime, idle: timedelta | None = None
+) -> User | None:
+    """Return the active user for a live session token, otherwise None.
+
+    A session is live while it is unrevoked, inside its absolute expiry and, when `idle`
+    is given, has been used within that period.
+    """
+    idle_cutoff = _NO_IDLE_LIMIT if idle is None else now - idle
     with dict_cursor(conn) as cur:
         cur.execute(
-            "SELECT u.id, u.username, u.role, u.is_active, u.must_change_password "
+            "SELECT s.id AS session_id, s.last_seen_at, u.id, u.username, u.role, "
+            "u.is_active, u.must_change_password, "
+            "EXISTS (SELECT 1 FROM user_mfa AS m WHERE m.user_id = u.id AND m.enabled = 1) "
+            "AS mfa_enabled "
             "FROM sessions AS s JOIN users AS u ON u.id = s.user_id "
             "WHERE s.token_hash = %s AND s.revoked_at IS NULL AND s.expires_at > %s "
-            "AND u.is_active = 1",
-            (hash_token(token), now),
+            "AND s.last_seen_at > %s AND u.is_active = 1",
+            (hash_token(token), now, idle_cutoff),
         )
         row = cur.fetchone()
-    return None if row is None else _row_to_user(row)
+        if row is None:
+            return None
+        if now - row["last_seen_at"] >= TOUCH_INTERVAL:
+            cur.execute(
+                "UPDATE sessions SET last_seen_at = %s WHERE id = %s",
+                (now, int(row["session_id"])),
+            )
+    return _row_to_user(row)
+
+
+def purge_sessions(conn: Connection, now: datetime, keep: timedelta = timedelta(days=7)) -> int:
+    """Delete sessions that expired, were revoked or went idle more than `keep` ago."""
+    cutoff = now - keep
+    removed = 0
+    with conn.cursor() as cur:
+        while True:
+            cur.execute(
+                "DELETE FROM sessions WHERE expires_at < %s OR revoked_at < %s "
+                "OR last_seen_at < %s LIMIT %s",
+                (cutoff, cutoff, cutoff, PURGE_BATCH),
+            )
+            batch = int(cur.rowcount)
+            conn.commit()  # keep each delete transaction small
+            removed += batch
+            if batch < PURGE_BATCH:
+                break
+    audit.record(conn, "session.purge", target="sessions", detail=f"removed={removed}")
+    return removed
 
 
 def revoke_session(conn: Connection, token: str, now: datetime) -> None:
