@@ -21,6 +21,7 @@ class ScriptedCursor:
     def __init__(self, row):
         self.row = row
         self.executed = []
+        self._chain_head = None
 
     def __enter__(self):
         return self
@@ -30,9 +31,11 @@ class ScriptedCursor:
 
     def execute(self, sql, params=None):
         self.executed.append((sql, params))
+        # The audit helper reads the head of the hash chain before it writes a row.
+        self._chain_head = {"head": bytes(32)} if "FROM audit_chain" in sql else None
 
     def fetchone(self):
-        return self.row
+        return self._chain_head if self._chain_head is not None else self.row
 
 
 class ScriptedConn:
