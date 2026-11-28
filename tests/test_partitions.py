@@ -116,6 +116,8 @@ class FakeCursor:
             self._result = [{"name": n} for n in self.names]
         elif "COUNT(*)" in sql:
             self._result = [{"n": self.rows}]
+        elif "FROM audit_chain" in sql:
+            self._result = [{"head": bytes(32)}]
         else:
             self._result = []
 
@@ -141,8 +143,16 @@ class FakeConn:
 CURRENT = ["p2026_11", "p2026_12", "p2027_01", "pmax"]
 
 
+def audit_rows(conn):
+    return [p for sql, p in conn.cur.executed if sql.startswith("INSERT INTO audit_log")]
+
+
+def first_matching(params, prefix):
+    return next(v for v in params if isinstance(v, str) and v.startswith(prefix))
+
+
 def audit_actions(conn):
-    return [p[1] for sql, p in conn.cur.executed if sql.startswith("INSERT INTO audit_log")]
+    return [first_matching(p, "partition.") for p in audit_rows(conn)]
 
 
 def test_dry_run_prints_statements_and_changes_nothing():
@@ -171,7 +181,7 @@ def test_drop_is_audited_with_the_row_count_before_and_after():
     statements = maintain(conn, today=TODAY, retain_months=12)
     assert statements == ["ALTER TABLE events DROP PARTITION p2025_01"]
     assert audit_actions(conn) == ["partition.drop_attempt", "partition.drop"]
-    details = [p[3] for sql, p in conn.cur.executed if sql.startswith("INSERT INTO audit_log")]
+    details = [first_matching(p, "rows=") for p in audit_rows(conn)]
     assert details == ["rows=7", "rows=7"]
 
 
