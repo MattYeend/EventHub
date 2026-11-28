@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from . import accounts, routes_auth, routes_events, routes_users
+from . import accounts, routes_auth, routes_events, routes_users, routes_web
 from .config import AppConfig
 from .db import init_pool
 from .security import PasswordPolicyError
@@ -32,6 +32,10 @@ def _static_handler(
 async def _validation_message_handler(_: Request, exc: Exception) -> JSONResponse:
     # These exceptions carry messages written by this application, never user input or SQL.
     return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+def _is_admin_page(path: str) -> bool:
+    return path == "/admin" or path.startswith("/admin/")
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
@@ -61,6 +65,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        if _is_admin_page(request.url.path):
+            # Only the admin page gets the strict policy, because /docs needs inline scripts.
+            response.headers["Content-Security-Policy"] = routes_web.ADMIN_CSP
         return response
 
     for exc_type, (code, message) in _STATIC_ERRORS.items():
@@ -75,4 +83,5 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     app.include_router(routes_auth.router)
     app.include_router(routes_users.router)
     app.include_router(routes_events.router)
+    app.include_router(routes_web.router)
     return app
